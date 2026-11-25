@@ -1,0 +1,18 @@
+[Unit]
+Description=Restrict vLLM bridge forwarding to the LAN and VPN
+Requires=docker.service
+After=docker.service
+PartOf=docker.service
+RequiresMountsFor=/mnt/md1/local-inference
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/mnt/md1/local-inference/config.env
+ExecStart=/usr/sbin/iptables -w 10 -I DOCKER-USER 1 -i ${VLLM_BRIDGE} ! -d ${VLLM_LAN} -m comment --comment vllm-lan-only -j REJECT
+ExecStart=/usr/sbin/iptables -w 10 -I DOCKER-USER 1 -i ${VLLM_BRIDGE} -d ${VLLM_VPN} -m comment --comment vllm-vpn-allow -j RETURN
+ExecStop=/usr/sbin/iptables -w 10 -D DOCKER-USER -i ${VLLM_BRIDGE} -d ${VLLM_VPN} -m comment --comment vllm-vpn-allow -j RETURN
+ExecStop=/usr/sbin/iptables -w 10 -D DOCKER-USER -i ${VLLM_BRIDGE} ! -d ${VLLM_LAN} -m comment --comment vllm-lan-only -j REJECT
+
+[Install]
+WantedBy=docker.service

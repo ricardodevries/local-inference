@@ -1,0 +1,49 @@
+model = "local-inference-lab/GLM-5.3-Flash-NVFP4-MXFP8-CSF-QAD"
+revision = "dec48abd33efa73c3bb7c95b74eee10cad34f9be"
+chat-template = "templates/chat/glm/chat_template.jinja"
+
+[args]
+served-model-name = "local-inference-lab/glm-5.3-flash-nvfp4-mxfp8-csf-qad"
+default-chat-template-kwargs = { reasoning_effort = "high", clear_thinking = false }
+override-generation-config = { temperature = 1.0, top_p = 0.95 }
+tensor-parallel-size = 2
+language-model-only = true
+max-model-len = -1
+max-num-seqs = 8
+gpu-memory-utilization = 0.985
+moe-backend = "b12x"
+linear-backend = "b12x"
+compilation-config = { cudagraph_mode = "FULL_AND_PIECEWISE" }
+cudagraph-capture-sizes = [1, 2, 4, 8, 12, 16, 20, 24, 28, 32]
+enable-flashinfer-autotune = false
+enable-prompt-tokens-details = true
+reasoning-parser = "glm47"
+tool-call-parser = "glm47"
+
+[args.speculative-config]
+method = "mtp"
+num_speculative_tokens = 3
+draft_sample_method = "probabilistic"
+rejection_sample_method = "standard"
+moe_backend = "b12x"
+revision = "${REVISION}"
+
+[env]
+NCCL_PROTO = "LL,LL128,Simple"
+VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC = "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-0}"
+VLLM_ENGINE_READY_TIMEOUT_S = 7200
+VLLM_WORKER_MULTIPROC_METHOD = "spawn"
+VLLM_USE_FASTOKENS = 1
+VLLM_B12X_MOE_FP4_FORCE_A16 = 1
+VLLM_DISABLED_KERNELS = "MarlinFP8ScaledMMLinearKernel"
+CUBLAS_WORKSPACE_CONFIG = ":4096:1"
+NCCL_SOCKET_IFNAME = "lo"
+GLOO_SOCKET_IFNAME = "lo"
+NCCL_NET_PLUGIN = "none"
+NCCL_TUNER_PLUGIN = "none"
+OMP_NUM_THREADS = 1
+
+[service]
+init = true
+ipc = "host"
+stop_grace_period = "30s"

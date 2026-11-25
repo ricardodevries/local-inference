@@ -1,0 +1,26 @@
+services:
+  download:
+    image: ${VLLM_BASE_IMAGE}
+    restart: "no"
+    entrypoint: [hf]
+
+    command:
+      - download
+      - ${MODEL}
+      - --revision
+      - ${REVISION}
+      - --cache-dir
+      - /root/.cache/huggingface/hub
+
+    environment:
+      HF_TOKEN: "${HF_TOKEN}"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      HF_HUB_DISABLE_UPDATE_CHECK: "1"
+      DO_NOT_TRACK: "1"
+
+    volumes:
+      - type: bind
+        source: ${HF_CACHE}
+        target: /root/.cache/huggingface
+        bind:
+          create_host_path: false

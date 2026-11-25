@@ -1,0 +1,25 @@
+#!/bin/sh
+interface=enp6s0
+address=192.168.1.2
+device=/sys/class/net/$interface
+previous_changes=
+stable_since=0
+
+for tick in $(seq 0 60); do
+	if changes=$(cat "$device/carrier_changes" 2>/dev/null) &&
+		[ "$(cat "$device/carrier" 2>/dev/null)" = 1 ] &&
+		ip -4 -o addr show dev "$interface" to "$address/32" | grep -q ' inet '; then
+		if [ "$changes" != "$previous_changes" ]; then
+			stable_since=$tick
+			previous_changes=$changes
+		elif [ "$((tick - stable_since))" -ge 10 ]; then
+			echo "$address on $interface has been stable for 10 seconds"
+			exit 0
+		fi
+	else
+		previous_changes=
+	fi
+	if [ "$tick" -lt 60 ]; then sleep 1; fi
+done
+
+echo "$address on $interface did not stabilize within 60 seconds; continuing Docker startup" >&2

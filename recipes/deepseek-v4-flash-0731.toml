@@ -11,8 +11,9 @@ override-generation-config = { temperature = 1.0, top_p = 0.95 }
 tensor-parallel-size = 2
 max-model-len = -1
 max-num-seqs = 8
+max-num-batched-tokens = 6144
 block-size = 256
-gpu-memory-utilization = 0.98
+gpu-memory-utilization = 1
 load-format = "instanttensor"
 moe-backend = "b12x"
 compilation-config = { cudagraph_mode = "FULL_AND_PIECEWISE", custom_ops = [
@@ -33,18 +34,17 @@ tool-call-parser = "deepseek_v4"
 method = "dspark"
 num_speculative_tokens = 5
 draft_sample_method = "probabilistic"
-rejection_sample_method = "standard"
+rejection_sample_method = "block"
+num_speculative_tokens_per_batch_size = [[1, 3, 5], [4, 8, 3]]
 model = "${MODEL}"
 revision = "${REVISION}"
 
 [env]
-PYTORCH_CUDA_ALLOC_CONF = "expandable_segments:True"
 NCCL_PROTO = "LL,LL128,Simple"
 VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC = "${VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC:-0}"
 VLLM_ENGINE_READY_TIMEOUT_S = 7200
 VLLM_WORKER_MULTIPROC_METHOD = "spawn"
 VLLM_USE_FASTOKENS = 1
-VLLM_ENABLE_STARTUP_PLAN = 1
 INSTANTTENSOR_BACKEND = "URING,AIO"
 OMP_NUM_THREADS = 2
 

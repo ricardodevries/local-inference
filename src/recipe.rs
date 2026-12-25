@@ -1,13 +1,14 @@
-//! Recipes: TOML files that describe how to serve one model with vLLM.
+//! Recipes describe how to serve one model with vLLM or Flare.
 //!
 //! `docker/defaults.toml` and every `recipes/<name>.toml` use the same format:
 //!
+//! - `runtime`: `vllm` (default) or `flare`. Only vLLM inherits `docker/defaults.toml`.
 //! - `model`: Hugging Face repository. Required after the merge.
 //! - `revision`: checkpoint revision, by default `main`.
-//! - `gpus`: number of GPUs to reserve, or `"all"`. Required after the merge.
+//! - `gpus`: number of GPUs to reserve, or `"all"` for vLLM.
 //! - `chat-template`: Jinja file to mount and pass to `--chat-template`.
 //!   Relative paths start at the checkout.
-//! - `[args]`: vLLM flags without the leading `--`. A string or number becomes
+//! - `[args]`: server flags without the leading `--`. A string or number becomes
 //!   `--key value`, `true` becomes `--key`, `false` becomes `--no-key`, an array
 //!   becomes `--key v1 v2` and a table becomes `--key '<JSON>'`.
 //! - `[env]`: container environment variables with string, number or boolean values.
@@ -15,7 +16,7 @@
 //!
 //! A recipe's values replace the defaults with the same key. `[args]`, `[env]`
 //! and `[service]` merge key by key. [`Recipe::compose`] turns the result into
-//! a Compose file that the launcher merges over `docker/common.yaml`. Compose
+//! a Compose file that the launcher merges over common and runtime settings. Compose
 //! interpolates `${VAR}` in every string of that file.
 
 use std::fs;
@@ -35,7 +36,7 @@ use crate::docker;
 /// outside the Hugging Face cache and the compile cache volume.
 const CHAT_TEMPLATE: &str = "/opt/vllm/chat_template.jinja";
 
-/// vLLM flags that come from top-level keys instead of `[args]`.
+/// Flags that come from top-level keys instead of `[args]`.
 ///
 /// `model` is the positional argument of `vllm serve` and `revision` must match
 /// the checkpoint that `download` fetches, so `[args]` must not set them.
@@ -44,7 +45,7 @@ const RESERVED_ARGS: [&str; 2] = ["model", "revision"];
 /// Service keys that the launcher generates.
 ///
 /// `container_name` must be `vllm-<name>` for `docker.rs` to find the container.
-/// `entrypoint` comes from `docker/common.yaml`, which runs `vllm serve`. Compose
+/// `entrypoint` comes from the runtime image or its Compose file. Compose
 /// would replace, not merge, `command` from `[service]`. The other keys have
 /// dedicated recipe keys.
 const RESERVED_SERVICE: [&str; 5] = [
@@ -55,10 +56,21 @@ const RESERVED_SERVICE: [&str; 5] = [
     "deploy",
 ];
 
+/// The runtime selects the downloader, serving image and command line.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Runtime {
+    #[default]
+    Vllm,
+    Flare,
+}
+
 /// The contents of `docker/defaults.toml` or of one recipe file.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Settings {
+    #[serde(default)]
+    runtime: Runtime,
     model: Option<String>,
     revision: Option<String>,
     gpus: Option<Gpus>,
@@ -93,6 +105,7 @@ impl Settings {
         self.env.extend(other.env);
         self.service.extend(other.service);
         Self {
+            runtime: other.runtime,
             model: other.model.or(self.model),
             revision: other.revision.or(self.revision),
             gpus: other.gpus.or(self.gpus),
@@ -139,19 +152,77 @@ pub struct Recipe {
 }
 
 impl Recipe {
-    /// Merges `recipe` over `defaults`.
+    /// Applies vLLM defaults only to vLLM recipes.
     ///
     /// # Errors
     ///
-    /// Returns an error if neither sets `model`.
+    /// Returns an error for a missing model or incompatible runtime settings.
     pub fn new(name: String, defaults: &Settings, recipe: Settings) -> Result<Self> {
-        let settings = defaults.clone().merge(recipe);
+        let settings = match recipe.runtime {
+            Runtime::Vllm => defaults.clone().merge(recipe),
+            Runtime::Flare => {
+                ensure!(
+                    recipe.chat_template.is_none(),
+                    "Flare cores include their own chat template"
+                );
+                ensure!(
+                    matches!(recipe.gpus, Some(Gpus::Count(_))),
+                    "Flare requires a GPU count"
+                );
+                for flag in [
+                    "gpus",
+                    "tensor-parallel",
+                    "filename",
+                    "offline",
+                    "publisher-keys",
+                    "api-key-file",
+                ] {
+                    ensure!(
+                        !recipe.args.contains_key(flag),
+                        "args.{flag}: the launcher sets this flag"
+                    );
+                }
+                recipe
+            }
+        };
         let model = settings.model.clone().context("missing the `model` key")?;
         Ok(Self {
             name,
             model,
             settings,
         })
+    }
+
+    /// Returns the server and downloader to use for this recipe.
+    pub fn runtime(&self) -> Runtime {
+        self.settings.runtime
+    }
+
+    /// Flare uses the same repository, primary file and GPU count for download and offline lookup.
+    pub fn flare_core(&self) -> Option<Vec<String>> {
+        let (Runtime::Flare, Some(Gpus::Count(count))) = (self.runtime(), self.settings.gpus)
+        else {
+            return None;
+        };
+        let ranks = (0..count.get())
+            .map(|rank| rank.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        Some(
+            [
+                &self.model,
+                "--revision",
+                self.revision(),
+                "--filename",
+                "model.safetensors",
+                "--publisher-keys",
+                "/opt/flare/publisher.json",
+                "--gpus",
+                &ranks,
+            ]
+            .map(str::to_owned)
+            .into(),
+        )
     }
 
     /// Returns the checkpoint revision, defaulting to the repository's main branch.
@@ -173,16 +244,23 @@ impl Recipe {
     ///
     /// # Errors
     ///
-    /// Returns an error if a key or value cannot become part of the vLLM
+    /// Returns an error if a key or value cannot become part of the server
     /// command line or the Compose service, or if the chat template is missing.
     pub fn compose(&self, root: &Path) -> Result<Json> {
         let settings = &self.settings;
-        let mut command = vec![
-            self.model.clone(),
-            "--revision".to_owned(),
-            self.revision().to_owned(),
-        ];
-        command.extend(vllm_args(&settings.args)?);
+        let mut command = if let Some(core) = self.flare_core() {
+            let mut args = vec!["run".to_owned()];
+            args.extend(core);
+            args.extend(["--offline", "--api-key-file", "/run/secrets/api_key"].map(str::to_owned));
+            args
+        } else {
+            vec![
+                self.model.clone(),
+                "--revision".to_owned(),
+                self.revision().to_owned(),
+            ]
+        };
+        command.extend(server_args(&settings.args)?);
 
         let mut service = Map::new();
         for (key, value) in &settings.service {
@@ -241,7 +319,7 @@ impl Recipe {
         );
         service.insert("command".to_owned(), command.into());
         service.insert("environment".to_owned(), environment.into());
-        // `compute` and `utility` let vLLM run CUDA and query the GPUs with NVML.
+        // `compute` and `utility` let the runtime use CUDA and query the GPUs with NVML.
         service.insert(
             "deploy".to_owned(),
             json!({
@@ -264,8 +342,8 @@ impl Recipe {
     }
 }
 
-/// Converts `[args]` to vLLM command-line arguments.
-fn vllm_args(args: &Table) -> Result<Vec<String>> {
+/// Converts `[args]` to server command-line arguments.
+fn server_args(args: &Table) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for (key, value) in args {
         ensure!(

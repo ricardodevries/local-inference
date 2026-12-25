@@ -1,0 +1,15 @@
+name: local-inference-flare
+services:
+  flare:
+    image: ${FLARE_IMAGE}
+    build:
+      context: docker
+      dockerfile: flare.Dockerfile
+    environment:
+      HF_TOKEN: "${HF_TOKEN}"
+    volumes:
+      - flare-home:/home/flare
+
+volumes:
+  flare-home:
+    name: local-inference-flare-home

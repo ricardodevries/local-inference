@@ -1,4 +1,4 @@
-//! Command-line interface for the vLLM model recipes in this repository.
+//! Command-line interface for the model recipes in this repository.
 //!
 //! Every recipe publishes the API on the same address, so `up` and `start`
 //! stop the other model containers first.
@@ -10,13 +10,13 @@ mod ui;
 
 use std::process::ExitCode;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Parser, Subcommand};
 use console::style;
 
 use crate::docker::Container;
 use crate::project::{Env, Project};
-use crate::recipe::Recipe;
+use crate::recipe::{Recipe, Runtime};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -73,7 +73,7 @@ enum ModelCommand {
         #[command(flatten)]
         model: ModelArg,
     },
-    /// Download a model's weights into the Hugging Face cache
+    /// Download a model's weights into its runtime cache
     Download {
         /// Download every recipe in name order
         #[arg(long, conflicts_with = "model")]
@@ -237,6 +237,15 @@ fn model(project: &Project, command: &ModelCommand) -> Result<()> {
     if let ModelCommand::Download { .. } = command {
         return Err(docker::exec(&mut download(project, &env, recipe)));
     }
+    if recipe.runtime() == Runtime::Flare
+        && matches!(command, ModelCommand::Up(_) | ModelCommand::Config { .. })
+    {
+        ensure!(
+            env.get("VLLM_API_KEY")
+                .is_some_and(|key| !key.trim().is_empty()),
+            "Flare requires a nonempty VLLM_API_KEY in .env"
+        );
+    }
     let mut compose = project.compose(&env, recipe)?;
     match command {
         ModelCommand::Up(_) => {
@@ -244,8 +253,13 @@ fn model(project: &Project, command: &ModelCommand) -> Result<()> {
                 .get("VLLM_BRIDGE")
                 .context("config.env does not set VLLM_BRIDGE")?;
             docker::ensure_network(bridge)?;
+            check_flare(project, &env, recipe)?;
             stop_others(&docker::containers()?, recipe)?;
             compose.args(["up", "--detach"]);
+            if recipe.runtime() == Runtime::Flare {
+                // Compose does not detect changes in an environment-backed secret.
+                compose.arg("--force-recreate");
+            }
         }
         ModelCommand::Stop(_) => {
             compose.arg("stop");
@@ -255,11 +269,13 @@ fn model(project: &Project, command: &ModelCommand) -> Result<()> {
             if !has_container(&containers, recipe) {
                 bail!("{0} has no container; create it with `up {0}`", recipe.name);
             }
+            check_flare(project, &env, recipe)?;
             stop_others(&containers, recipe)?;
             compose.arg("start");
         }
         ModelCommand::Down { volumes, yes, .. } => {
             if *volumes
+                && recipe.runtime() == Runtime::Vllm
                 && !*yes
                 && ui::interactive()
                 && !ui::confirm(&format!("Delete the compile cache of {}?", recipe.name))?
@@ -298,12 +314,54 @@ fn model(project: &Project, command: &ModelCommand) -> Result<()> {
     Err(docker::exec(&mut compose))
 }
 
+/// Check the host and the offline cache before stopping a working server.
+fn check_flare(project: &Project, env: &Env, recipe: &Recipe) -> Result<()> {
+    let Some(core) = recipe.flare_core() else {
+        return Ok(());
+    };
+    let check = |args: &[&str]| -> Result<bool> {
+        Ok(project
+            .compose(env, recipe)?
+            .args(["run", "--rm", "-T", "--no-deps", "vllm"])
+            .args(args)
+            .status()
+            .context("cannot check Flare readiness")?
+            .success())
+    };
+    ensure!(
+        check(&["doctor"])?,
+        "Flare host check failed for {}",
+        recipe.name
+    );
+    let mut verify = vec!["download", "--offline"];
+    verify.extend(core.iter().map(String::as_str));
+    ensure!(
+        check(&verify)?,
+        "Flare cache check failed. Run `local-inference download {}`",
+        recipe.name
+    );
+    Ok(())
+}
+
 /// Builds the downloader for one recipe using its serving revision.
 fn download(project: &Project, env: &Env, recipe: &Recipe) -> std::process::Command {
     let mut cmd = project.docker_compose(env);
-    cmd.args(["-f", project::DOWNLOAD_FILE, "run", "--rm", "download"])
-        .env("MODEL", &recipe.model)
-        .env("REVISION", recipe.revision());
+    if let Some(core) = recipe.flare_core() {
+        cmd.args([
+            "-f",
+            "docker/flare-download.yaml",
+            "run",
+            "--build",
+            "--rm",
+            "flare",
+            "download",
+        ])
+        .args(core);
+    } else {
+        cmd.args(["-f", "docker/download.yaml", "run", "--rm", "download"])
+            .env("MODEL", &recipe.model)
+            .env("REVISION", recipe.revision());
+    }
     cmd
 }
 

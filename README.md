@@ -1,6 +1,6 @@
 ## local-inference
 
-`local-inference` runs vLLM models on Atlantis, my AI GPU server, via recipes.
+`local-inference` runs models on Atlantis with vLLM or NVIDIA Hyperflare (Flare).
 
 ### Installation
 
@@ -28,7 +28,12 @@ ssh ricardo@192.168.1.2 'sudo -iu ai /mnt/md1/local-inference/bin/local-inferenc
 
 ### Setup
 
-Atlantis boots with `pcie_aspm=off`, `pcie_port_pm=off` and `pci=disable_acs_redir=0000:00:01.1;0000:00:01.4`. After the first deploy, I ran these commands on Atlantis:
+Atlantis uses `pcie_aspm=off`, `pcie_port_pm=off` and `pci=disable_acs_redir=0000:00:01.1;0000:00:01.4`.
+For [Flare's PCIe checks](https://github.com/NVIDIA/hyperflare-inference/blob/v0.7.11/docs/cli-design.md#54-flare-doctor),
+it also uses `iommu=pt` and `nvidia.NVreg_EnablePCIERelaxedOrderingMode=1`.
+IOMMU passthrough reduces DMA isolation across the host.
+
+After the first deploy, I ran these commands on Atlantis.
 
 ```shell
 cd /mnt/md1/local-inference

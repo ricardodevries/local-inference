@@ -1,0 +1,22 @@
+services:
+  vllm:
+    image: ${FLARE_IMAGE}
+    pull_policy: never
+    init: true
+    stop_grace_period: 60s
+    ulimits:
+      memlock: -1
+    secrets:
+      - api_key
+    volumes:
+      - flare-home:/home/flare
+
+secrets:
+  api_key:
+    environment: VLLM_API_KEY
+
+# The downloader owns the cores. Keep them across `down --volumes`.
+volumes:
+  flare-home:
+    name: local-inference-flare-home
+    external: true

@@ -1,0 +1,35 @@
+services:
+  vllm:
+    image: ${VLLM_IMAGE}
+    build:
+      context: docker
+      args:
+        BASE_IMAGE: ${VLLM_BASE_IMAGE}
+    pull_policy: build
+    entrypoint: [vllm, serve]
+
+    environment:
+      VLLM_API_KEY: "${VLLM_API_KEY}"
+      HF_HUB_OFFLINE: "1"
+      VLLM_NO_USAGE_STATS: "1"
+      DO_NOT_TRACK: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      TRITON_CACHE_DIR: /root/.cache/vllm/triton
+      FLASHINFER_WORKSPACE_BASE: /root/.cache/vllm/flashinfer
+      CUTE_DSL_CACHE_DIR: /root/.cache/vllm/cute-dsl
+      B12X_COMPILE_CACHE_DIR: /root/.cache/vllm/b12x
+      TVM_FFI_CACHE_DIR: /root/.cache/vllm/tvm-ffi
+      CUDA_CACHE_PATH: /root/.cache/vllm/cuda
+
+    shm_size: 32gb
+
+    volumes:
+      - type: bind
+        source: ${HF_CACHE}
+        target: /root/.cache/huggingface
+        bind:
+          create_host_path: false
+      - vllm-compile-cache:/root/.cache/vllm
+
+volumes:
+  vllm-compile-cache:

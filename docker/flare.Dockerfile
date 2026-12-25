@@ -6,7 +6,7 @@ RUN tar -xzf /tmp/flare.tgz -C /opt && rm /tmp/flare.tgz \
     && /opt/flare/flare --version \
     && useradd --uid 10001 --create-home --no-log-init --shell /usr/sbin/nologin flare
 
-COPY local-inference-lab.json /opt/flare/publisher.json
+COPY publishers.json /opt/flare/publisher.json
 USER flare
 WORKDIR /home/flare
 ENTRYPOINT ["/opt/flare/flare"]

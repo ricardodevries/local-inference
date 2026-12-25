@@ -303,7 +303,7 @@ mod tests {
         assert!(
             command
                 .windows(2)
-                .any(|pair| pair == ["--deployment", "gb202-tp2-dcp2"])
+                .any(|pair| pair == ["--deployment", "gb202-tp2"])
         );
         assert!(
             command

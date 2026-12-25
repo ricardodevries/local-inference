@@ -1,0 +1,26 @@
+runtime = "flare"
+model = "local-inference-lab/DeepSeek-V4.1-Flash-1214-BVT33-PAIR8K-2.60bpw-FLARE"
+revision = "9288ceff2e3cf88ae1ac8a372cd238c4c02ef4c8"
+gpus = 2
+
+[args]
+deployment = "gb202-tp2"
+served-model-name = "deepseek-ai/deepseek-v4.1-flash-1214"
+max-concurrency = 16
+mtp-draft-tokens = 7
+scheduler-policy = "balanced"
+embedding-table-storage = "disk"
+embedding-table-cache-size = "96G"
+prefix-cache-memory = "0"
+host = "0.0.0.0"
+port = 8000
+no-advertise = true
+verify-weights = true
+dangerously-accept-publisher = "local-inference-lab"
+dangerously-approve-key = "937c0143f6856d3ee8ad164f62e3d804bd825d7a8750d0accb9a5849f703a8c1"
+
+[env]
+CUDA_DEVICE_MAX_CONNECTIONS = 32
+
+[service]
+security_opt = ["seccomp=unconfined"]
